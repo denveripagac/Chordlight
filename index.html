@@ -1,0 +1,137 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Chordlight</title>
+<style>
+:root{--bg:#f6f4ef;--card:#fff;--ink:#1c1b22;--mute:#6d6a78;--acc:#5b3fd9;--line:#e2dfd6}
+@media(prefers-color-scheme:dark){:root{--bg:#131218;--card:#1e1c26;--ink:#f1eff7;--mute:#9a96a8;--acc:#9d86ff;--line:#322f3d}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px system-ui,sans-serif}
+main{max-width:640px;margin:auto;padding:20px 14px 40px}h1{margin:0;font-size:26px}p{color:var(--mute);margin:4px 0 16px}
+button,select,.file{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 14px;cursor:pointer}
+.file{background:var(--acc);color:var(--bg);font-weight:600;border:0}.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:10px 0}
+video{width:100%;display:block;background:#000;border-radius:12px;max-height:38vh;margin-bottom:8px}video.audio{height:54px;background:none}
+#app{position:fixed;inset:0;background:#0009;z-index:5;overflow:auto;padding:12px 8px}.sheet{background:var(--bg);border-radius:18px;padding:12px;max-width:640px;margin:auto}
+#q{width:100%;margin-top:4px}#yt{color:var(--acc)}.now{background:var(--card);border-radius:16px;padding:16px;text-align:center}
+#big{font-size:52px;font-weight:700;color:var(--acc)}#next{color:var(--mute);min-height:20px}
+svg{max-width:100%}#grid{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+#grid button{padding:14px 2px;font-weight:600}#grid small{display:block;color:var(--mute);font-weight:400;font-size:11px}
+#grid button.on{background:var(--acc);color:var(--bg)}#grid button.on small{color:var(--bg)}[hidden]{display:none!important}
+h2{font-size:20px;margin:24px 0 0}input{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px}
+ul{list-style:none;padding:0;margin:0}li{display:flex;gap:6px;align-items:center;border-bottom:1px solid var(--line);padding:6px 0}
+li .t{flex:1;min-width:0;text-align:left;border:0;background:none;overflow:hidden;text-overflow:ellipsis}li small{display:block;color:var(--mute)}li.on .t{color:var(--acc);font-weight:700}li select{max-width:52px;padding:8px}li button:not(.t){padding:8px 11px}
+#vid{position:fixed;inset:0;background:#0009;z-index:6;overflow:auto;padding:12px 8px}#frame iframe{width:100%;aspect-ratio:16/9;border:0;border-radius:12px;display:block}
+#results img{width:112px;border-radius:8px}#results button{display:flex;gap:10px;align-items:center;text-align:left;border:0;background:none;padding:0;width:100%}#kf input{flex:1;min-width:0}
+</style></head><body><main>
+<h1>Chordlight</h1><p>Add songs and play along with its chords. Your audio stays on your device.</p>
+<input id="q" type="search" placeholder="Search songs or artists" aria-label="Search songs or artists" autocomplete="off">
+<div class="row"><button id="yt">Search YouTube</button><button id="keybtn">API key</button></div>
+<form id="kf" class="row" hidden><input id="key" type="password" placeholder="Paste your Google API key" autocomplete="off" aria-label="Google API key"><button>Save</button><button type="button" id="forget">Forget</button></form>
+<div id="ytmsg" role="status"></div><ul id="results"></ul>
+<div id="vid" role="dialog" aria-label="YouTube video" hidden><div class="sheet"><div class="row" style="justify-content:space-between;margin-top:0"><strong id="vt"></strong><button id="vclose">✕ Close</button></div><div id="frame"></div><p>Chords work only with songs you add from your phone.</p></div></div>
+<div class="row"><label class="file">Add a song or video<input id="file" type="file" accept="audio/*,video/*" multiple hidden></label></div>
+<div id="status" role="status" style="position:sticky;top:0;background:var(--bg)"></div>
+<div id="app" role="dialog" aria-label="Player" hidden><div class="sheet"><div class="row" style="justify-content:space-between;margin-top:0"><strong id="ttl"></strong><button id="close">✕ Close</button></div>
+<video id="player" controls playsinline></video>
+<div class="now"><div id="big">–</div><div id="next"></div><div id="keys"></div></div>
+<div class="row"><label>Transpose <select id="tr"></select></label><label>Speed <select id="sp"><option>0.5</option><option>0.75</option><option selected>1</option><option>1.25</option></select></label></div>
+<div id="grid"></div></div></div>
+<h2>Library</h2>
+<div class="row"><select id="artist" aria-label="Artist"></select><select id="list" aria-label="Playlist"></select><button id="newlist">New playlist</button></div>
+<form id="nl" class="row" hidden><input id="nlname" placeholder="Playlist name" required maxlength="40"><button>Create</button></form>
+<ul id="songs"></ul>
+</main><script>
+const NOTES=['C','C#','D','Eb','E','F','F#','G','Ab','A','Bb','B'];
+const TYPES=[['',[0,4,7],0],['m',[0,3,7],0],['7',[0,4,7,10],-0.025]];
+function fft(re,im){const n=re.length;for(let i=1,j=0;i<n;i++){let b=n>>1;for(;j&b;b>>=1)j^=b;j^=b;if(i<j){let t=re[i];re[i]=re[j];re[j]=t;t=im[i];im[i]=im[j];im[j]=t}}
+for(let l=2;l<=n;l<<=1){const a=-2*Math.PI/l,wr=Math.cos(a),wi=Math.sin(a);for(let i=0;i<n;i+=l){let cr=1,ci=0;for(let k=0;k<l/2;k++){const p=i+k,q=p+l/2,xr=re[q]*cr-im[q]*ci,xi=re[q]*ci+im[q]*cr;re[q]=re[p]-xr;im[q]=im[p]-xi;re[p]+=xr;im[p]+=xi;const t=cr*wr-ci*wi;ci=cr*wi+ci*wr;cr=t}}}}
+async function analyze(x,sr,progress){
+const N=4096,H=1024,frames=Math.max(1,Math.ceil(x.length/H)),peaks=[],energy=[];let ts=0,tc=0;
+for(let f=0;f<frames;f++){const re=new Float64Array(N),im=new Float64Array(N);let e=0;
+ for(let i=0;i<N;i++){const v=x[f*H-N/2+i]||0;e+=v*v;re[i]=v*(0.5-0.5*Math.cos(2*Math.PI*i/N))}
+ fft(re,im);const m=new Float64Array(N/2);for(let i=0;i<N/2;i++)m[i]=Math.hypot(re[i],im[i]);
+ let max=0;for(let i=1;i<N/2;i++)if(m[i]>max)max=m[i];
+ const p=[];for(let i=2;i<N/2-1;i++){if(m[i]<=m[i-1]||m[i]<m[i+1]||m[i]<max*0.03)continue;
+  const a=m[i-1],b=m[i],c=m[i+1],d=0.5*(a-c)/(a-2*b+c||1),hz=(i+d)*sr/N;if(hz<55||hz>2000)continue;
+  const midi=69+12*Math.log2(hz/440),w=Math.sqrt(b);p.push([midi,w]);const off=midi-Math.round(midi);ts+=w*Math.sin(2*Math.PI*off);tc+=w*Math.cos(2*Math.PI*off)}
+ peaks.push(p);energy.push(Math.sqrt(e/N));
+ if(f%200===0&&progress){progress(f/frames);await new Promise(r=>setTimeout(r))}}
+const tune=Math.atan2(ts,tc)/(2*Math.PI);
+const chroma=peaks.map(p=>{const c=new Float64Array(12),b=new Float64Array(12);for(const[m,w]of p){const n=Math.round(m-tune),k=((n%12)+12)%12;c[k]+=w*(m>76?0.5:1);if(n<52)b[k]+=w}return[c,b]});
+const states=[];for(let r=0;r<12;r++)for(const[s,iv,bias]of TYPES){const t=new Array(12).fill(0);iv.forEach(i=>t[(r+i)%12]=1);const nm=Math.sqrt(iv.length);states.push({root:r,type:s,t:t.map(v=>v/nm),bias})}
+const S=states.length+1,maxE=energy.reduce((a,b)=>Math.max(a,b),0);
+const obs=chroma.map((_,f)=>{const c=new Float64Array(12),b=new Float64Array(12);for(let g=Math.max(0,f-3);g<=Math.min(frames-1,f+3);g++)for(let k=0;k<12;k++){c[k]+=chroma[g][0][k];b[k]+=chroma[g][1][k]}
+ const nc=Math.hypot(...c),nb=Math.hypot(...b),o=new Float64Array(S);const quiet=energy[f]<maxE*0.04||!nc;
+ states.forEach((s,i)=>{let d=0;for(let k=0;k<12;k++)d+=s.t[k]*c[k];o[i]=quiet?0:(d/nc+s.bias+(nb?0.12*b[s.root]/nb:0))*9});
+ o[S-1]=quiet?9:0.55*9;return o});
+const stay=4;let score=Float64Array.from(obs[0]);const back=[];
+for(let f=1;f<frames;f++){let bi=0;for(let i=1;i<S;i++)if(score[i]>score[bi])bi=i;const ns=new Float64Array(S),bp=new Int16Array(S);
+ for(let i=0;i<S;i++){const keep=score[i]>=score[bi]-stay;bp[i]=keep?i:bi;ns[i]=(keep?score[i]:score[bi]-stay)+obs[f][i]}score=ns;back.push(bp)}
+let s=0;for(let i=1;i<S;i++)if(score[i]>score[s])s=i;const path=new Array(frames);for(let f=frames-1;f>=0;f--){path[f]=s;if(f)s=back[f-1][s]}
+const segs=[],dur=x.length/sr;
+for(let f=0;f<frames;f++){const id=path[f],t=Math.max(0,(f-0.5)*H/sr),last=segs[segs.length-1];if(last&&last.id===id)continue;if(last)last.end=t;segs.push({id,start:t,root:id<S-1?states[id].root:null,type:id<S-1?states[id].type:''})}
+segs[segs.length-1].end=dur;return segs}
+function synth(sr,spec='C G Am F',bar=2){const prog=spec.split(' ').map(c=>{const m=c.endsWith('m');return[NOTES.indexOf(m?c.slice(0,-1):c),m?[0,3,7]:[0,4,7]]}),x=new Float32Array(sr*bar*8);
+for(let n=0;n<8;n++){const[r,iv]=prog[n%prog.length];const tones=[[36+r,0.3],...iv.map(i=>[60+r+i,0.14])];
+ for(let i=0;i<sr*bar;i++){const t=i/sr,beat=t%(bar/4),env=Math.exp(-beat*3)*Math.min(1,beat*200);let v=0;for(const[m,a]of tones){const hz=440*2**((m-69)/12);v+=a*(Math.sin(2*Math.PI*hz*t)+0.3*Math.sin(4*Math.PI*hz*t))}x[n*sr*bar+i]=v*env*0.8}}return x}
+
+const $=id=>document.getElementById(id),SR=11025;let segs=[],cur=-1,url,job=0;
+for(let i=-6;i<=6;i++)$('tr').add(new Option((i>0?'+':'')+i,i,i===0,i===0));
+const name=s=>!s||s.root===null?'–':NOTES[(s.root+ +$('tr').value+12)%12]+s.type;
+function keys(s){const on=[];if(s&&s.root!==null){const r=(s.root+ +$('tr').value+12)%12;for(const i of TYPES.find(t=>t[0]===s.type)[1])on.push(r+i)}
+let w='',b='',x=0;for(let n=0;n<24;n++){const black=[1,3,6,8,10].includes(n%12),f=on.includes(n)?'var(--acc)':black?'#222':'#fff';
+if(black)b+=`<rect x="${x-7}" width="14" height="42" rx="2" fill="${f}" stroke="#222"/>`;else{w+=`<rect x="${x}" width="22" height="70" rx="3" fill="${f}" stroke="#888"/>`;x+=22}}
+$('keys').innerHTML=`<svg viewBox="-1 -1 310 73" width="310" role="img" aria-label="Piano keys for ${name(s)}">${w}${b}</svg>`}
+const fmt=t=>Math.floor(t/60)+':'+String(Math.floor(t%60)).padStart(2,'0');
+function draw(){$('grid').innerHTML='';segs.forEach(s=>{const b=document.createElement('button');b.innerHTML=name(s)+'<small>'+fmt(s.start)+'</small>';b.onclick=()=>{$('player').currentTime=s.start+0.01;$('player').play();show()};$('grid').append(b)});cur=-1;show()}
+function show(){const t=$('player').currentTime;let i=segs.findIndex(s=>t<s.end);if(i<0)i=segs.length-1;if(i===cur||i<0)return;const g=$('grid').children;g[cur]?.classList.remove('on');g[i].classList.add('on');cur=i;
+$('big').textContent=name(segs[i]);$('next').textContent=segs[i+1]?'Next: '+name(segs[i+1]):'';keys(segs[i]);if(!$('player').paused)g[i].scrollIntoView({block:'nearest'})}
+(function loop(){if(segs.length)show();requestAnimationFrame(loop)})();
+const demo=(id,title,artist,spec,bar)=>({id,title,artist,spec,bar,demo:true});
+let songs=[demo('d1','Paper Lanterns','The Tin Sparrows','C G Am F',2),demo('d2','Slow Ferry','The Tin Sparrows','G Em C D',2.4),
+demo('d3','Night Market','Luna Verde','Am F C G',1.8),demo('d4','Rooftop Rain','Luna Verde','Dm Bb F C',2.2),demo('d5','Jeepney Sunrise','Kalye Norte','D A Bm G',1.6),demo('d6','Kite Season','Kalye Norte','E B C#m A',2)];
+let lists={'Chill evening':['d2','d4'],'Easy practice':['d1','d5','d3']},playing=null,queue=[];
+let db;const store=m=>db.transaction('s',m).objectStore('s');
+const save=(k,v)=>{try{db&&store('readwrite').put(v,k).transaction.addEventListener('abort',nosave)}catch{nosave()}};
+const nosave=()=>$('status').textContent="This browser couldn't save that. It will be gone when you close the page.";
+function options(sel,first,names){const old=sel.value;sel.innerHTML='';sel.add(new Option(first,''));names.forEach(n=>sel.add(new Option(n,n)));sel.value=names.includes(old)?old:''}
+function library(){options($('artist'),'All artists',[...new Set(songs.map(s=>s.artist))].sort());options($('list'),'All songs',Object.keys(lists));
+const ar=$('artist').value,pl=$('list').value;const shown=(pl?lists[pl].map(i=>songs.find(s=>s.id===i)).filter(Boolean):songs).filter(s=>(!ar||s.artist===ar)&&(s.title+' '+s.artist).toLowerCase().includes($('q').value.trim().toLowerCase()));
+const ul=$('songs');ul.innerHTML=shown.length?'':'<li>No songs here yet.</li>';
+shown.forEach(s=>{const li=document.createElement('li'),t=document.createElement('button'),sm=document.createElement('small');li.className=s.id===playing?'on':'';t.className='t';t.textContent=s.title;sm.textContent=s.artist+(s.demo?' · sample':'');t.append(sm);t.onclick=()=>{queue=shown.map(x=>x.id);play(s)};li.append(t);
+const btn=(label,aria,fn)=>{const x=document.createElement('button');x.textContent=label;x.setAttribute('aria-label',aria+' '+s.title);x.onclick=fn;li.append(x)};
+const add=document.createElement('select');add.setAttribute('aria-label','Add '+s.title+' to playlist');add.add(new Option('＋',''));Object.keys(lists).forEach(n=>add.add(new Option(n,n)));
+add.onchange=()=>{const l=lists[add.value];if(l&&!l.includes(s.id))l.push(s.id);save('lists',lists);library()};li.append(add);
+if(!s.demo)btn('✎','Change artist of',()=>{const i=document.createElement('input');i.value=s.artist;i.maxLength=60;i.setAttribute('aria-label','Artist name');i.style.width='100%';t.replaceWith(i);i.focus();i.onkeydown=e=>{if(e.key==='Enter')i.blur()};i.onblur=()=>{s.artist=i.value.trim()||s.artist;save(s.id,s);library()}});
+if(pl)btn('✕','Remove from playlist',()=>{lists[pl]=lists[pl].filter(i=>i!==s.id);save('lists',lists);library()});
+ul.append(li)})}
+async function listen(samples,id){return analyze(samples,SR,p=>{if(id===job)$('status').textContent='Listening… '+Math.round(p*100)+'%'})}
+async function decode(f){if(f.size>150e6)throw 0;const ctx=new OfflineAudioContext(1,1,SR),a=await ctx.decodeAudioData(await f.arrayBuffer());
+const m=new Float32Array(a.length);for(let c=0;c<a.numberOfChannels;c++){const d=a.getChannelData(c);for(let i=0;i<m.length;i++)m[i]+=d[i]/a.numberOfChannels}return m}
+async function play(s){const id=++job;$('player').pause();$('status').textContent='Loading…';try{
+let r=s.segs,blob=s.blob;if(s.demo){const x=synth(SR,s.spec,s.bar);blob=wav(x);r=r||await listen(x,id)}
+if(id!==job)return;if(s.demo)s.segs=r;segs=r;playing=s.id;URL.revokeObjectURL(url);url=URL.createObjectURL(blob);$('player').src=url;$('player').className=/^video/.test(blob.type)?'':'audio';$('ttl').textContent=s.title+' · '+s.artist;$('player').playbackRate=+$('sp').value;$('status').textContent='';$('app').hidden=false;draw();library();$('player').play().catch(()=>{})}catch{if(id===job)$('status').textContent="Couldn't play that song."}}
+function wav(x){const v=new DataView(new ArrayBuffer(44+x.length*2)),s=(o,t)=>[...t].forEach((c,i)=>v.setUint8(o+i,c.charCodeAt(0)));s(0,'RIFF');v.setUint32(4,36+x.length*2,true);s(8,'WAVEfmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);v.setUint32(24,SR,true);v.setUint32(28,SR*2,true);v.setUint16(32,2,true);v.setUint16(34,16,true);s(36,'data');v.setUint32(40,x.length*2,true);x.forEach((n,i)=>v.setInt16(44+i*2,Math.max(-1,Math.min(1,n))*32767,true));return new Blob([v],{type:'audio/wav'})}
+$('file').onchange=async e=>{const files=[...e.target.files];e.target.value='';const id=++job;let last,bad=0;
+for(const f of files){try{$('status').textContent='Loading…';const r=await listen(await decode(f),id);if(id!==job)return;
+const base=f.name.replace(/\.[^.]+$/,''),k=base.indexOf(' - ');const s={id:'u'+Date.now()+Math.random(),title:k>0?base.slice(k+3):base,artist:k>0?base.slice(0,k):'Unknown artist',blob:f,segs:r};
+songs.push(s);last=s;save(s.id,s);const pl=$('list').value;if(pl){lists[pl].push(s.id);save('lists',lists)}}catch{bad++}}
+$('artist').value='';library();if(last){queue=[last.id];await play(last)}if(bad)$('status').textContent=bad+' file(s) could not be read. Try MP3, M4A, WAV or MP4 under 150 MB.';else if(!last)$('status').textContent=''};
+$('tr').onchange=draw;$('sp').onchange=()=>$('player').playbackRate=+$('sp').value;
+$('artist').onchange=$('list').onchange=library;
+$('q').oninput=library;
+const getKey=()=>{try{return localStorage.getItem('ytkey')||''}catch{return $('key').value.trim()}};
+const msg=t=>$('ytmsg').textContent=t,plain=t=>new DOMParser().parseFromString(t,'text/html').documentElement.textContent;
+$('keybtn').onclick=()=>{$('kf').hidden=!$('kf').hidden};
+$('kf').onsubmit=e=>{e.preventDefault();const k=$('key').value.trim();if(!k)return;try{localStorage.setItem('ytkey',k);$('key').value=''}catch{}$('kf').hidden=true;msg('Key saved on this device.')};
+$('forget').onclick=()=>{try{localStorage.removeItem('ytkey')}catch{}$('key').value='';msg('Key removed.')};
+function watch(id,title){job++;$('player').pause();$('app').hidden=true;$('vt').textContent=title;const f=document.createElement('iframe');f.src='https://www.youtube.com/embed/'+encodeURIComponent(id)+'?autoplay=1&playsinline=1';f.allow='autoplay; encrypted-media; fullscreen; picture-in-picture';f.allowFullscreen=true;f.title=title;f.referrerPolicy='strict-origin-when-cross-origin';$('frame').replaceChildren(f);$('vid').hidden=false}
+const vclose=()=>{$('frame').replaceChildren();$('vid').hidden=true};$('vclose').onclick=vclose;
+async function search(){const q=$('q').value.trim(),k=getKey();if(!q)return msg('Type a song or artist first.');if(!k){$('kf').hidden=false;return msg('Paste your API key first.')}
+msg('Searching…');$('results').replaceChildren();try{const r=await fetch('https://www.googleapis.com/youtube/v3/search?'+new URLSearchParams({part:'snippet',type:'video',videoEmbeddable:'true',maxResults:'10',q,key:k}));const d=await r.json();if(!r.ok)return msg('YouTube said: '+plain(d.error?.message||'request failed ('+r.status+')'));
+msg(d.items.length?'':'No videos found.');for(const v of d.items){const li=document.createElement('li'),b=document.createElement('button'),i=document.createElement('img'),t=document.createElement('span'),sm=document.createElement('small'),title=plain(v.snippet.title);i.src=v.snippet.thumbnails.default.url;i.alt='';t.textContent=title;sm.textContent=plain(v.snippet.channelTitle);t.append(sm);b.append(i,t);b.onclick=()=>watch(v.id.videoId,title);li.append(b);$('results').append(li)}}catch{msg("Couldn't reach YouTube. Check your internet.")}}
+$('yt').onclick=search;$('q').onkeydown=e=>{if(e.key==='Enter')search()};
+addEventListener('keydown',e=>{if(e.key==='Escape')vclose()});
+const close=()=>{job++;$('player').pause();$('app').hidden=true;$('status').textContent=''};$('close').onclick=close;addEventListener('keydown',e=>{if(e.key==='Escape')close()});
+$('newlist').onclick=()=>{$('nl').hidden=!$('nl').hidden;$('nlname').focus()};
+$('nl').onsubmit=e=>{e.preventDefault();const n=$('nlname').value.trim();if(!n)return;if(!Object.hasOwn(lists,n))lists[n]=[];save('lists',lists);$('nl').reset();$('nl').hidden=true;library();$('list').value=n;$('artist').value='';library()};
+$('player').onended=()=>{const n=songs.find(s=>s.id===queue[queue.indexOf(playing)+1]);if(n)play(n)};
+library();
+try{const o=indexedDB.open('chordlight',1);o.onupgradeneeded=()=>o.result.createObjectStore('s');o.onsuccess=()=>{db=o.result;store('readonly').openCursor().onsuccess=e=>{const c=e.target.result;if(!c)return library();if(c.key==='lists')lists=c.value;else songs.push(c.value);c.continue()}}}catch{}
+</script></body></html>
